@@ -26,8 +26,9 @@ Tu peux suivre plusieurs accessoires de même catégorie. Les pictogrammes disti
 
 | Affichage | Signification |
 |---|---|
-| Nombre avec ou sans `%` | Pourcentage reçu de l’appareil. Le signe est omis s’il réduit trop les chiffres. |
-| `≈` ou `V` | Pourcentage estimé du casque ou tension mesurée en volts. |
+| Nombre seul ou suivi de `%` | Pourcentage mesuré et transmis par l’appareil. Le signe `%` est omis s’il réduit trop les chiffres. |
+| `≈` | Pourcentage estimé par l’utilitaire à partir de la tension transmise par le casque PRO X Wireless et du profil de décharge de ce modèle. |
+| `V` | Tension mesurée de la batterie du casque, en volts, sans conversion en pourcentage. |
 | Fond rouge sombre | Niveau en direct de **20 % ou moins**, mesuré ou estimé. |
 | `+` ou `P` | Casque en charge ou charge complète, en mode estimation. |
 | `F` ou `C` | Niveau qualitatif « Faible » ou « Critique ». |
