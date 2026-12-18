@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
 
+mod probe_status;
+
 mod calibration;
 mod estimate;
 mod extras;
@@ -33,7 +35,7 @@ static HISTORY: OnceLock<Mutex<history::History>> = OnceLock::new();
 static CATALOG: OnceLock<Mutex<extras::Catalog>> = OnceLock::new();
 static INVENTORY_COMPLETE: AtomicBool = AtomicBool::new(false);
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -71,6 +73,8 @@ struct Primary {
     samples: [Sample; 2],
     ids: [Option<u128>; 2],
     from_radio: [bool; 2],
+    inventory_complete: bool,
+    storage_ok: bool,
 }
 fn collect(save_extra: bool) -> Primary {
     // Never hold the selection lock while a device is answering.
@@ -79,14 +83,14 @@ fn collect(save_extra: bool) -> Primary {
         .unwrap_or_else(|e| e.into_inner())
         .pinned_ids();
     let (mut win, inventory, identities) = winbattery::scan_identified(&pinned);
+    let inventory_complete = inventory.complete;
+    let mut storage_ok = true;
     {
         let mut c = catalog().lock().unwrap_or_else(|e| e.into_inner());
         INVENTORY_COMPLETE.store(inventory.complete, Ordering::Release);
         c.apply(inventory, unix_now());
         if save_extra {
-            if let Ok(d) = session::directory() {
-                let _ = c.save(&d);
-            }
+            storage_ok = session::directory().and_then(|d| c.save(&d)).is_ok();
         }
     }
     let needed = std::array::from_fn(|i| model::needs_receiver(win[i].as_ref()));
@@ -114,6 +118,8 @@ fn collect(save_extra: bool) -> Primary {
         samples,
         ids,
         from_radio,
+        inventory_complete,
+        storage_ok,
     }
 }
 
@@ -160,11 +166,13 @@ fn report(s: &[Sample; 2], now: SYSTEMTIME) -> String {
     }
     text
 }
-fn refresh() -> [Sample; 2] {
+fn refresh() -> probe_status::Observation<[Sample; 2]> {
     let Primary {
         samples: mut s,
         ids,
         from_radio,
+        inventory_complete,
+        mut storage_ok,
     } = collect(true);
     if let Ok(d) = session::directory() {
         let history = HISTORY.get_or_init(|| Mutex::new(history::History::load(&d)));
@@ -181,12 +189,19 @@ fn refresh() -> [Sample; 2] {
             }
         }
         s = history.apply_identified(s, now, ids);
-        let _ = history.save(&d);
+        storage_ok &= history.save(&d).is_ok();
+    } else {
+        storage_ok = false;
     }
     *DISPLAY_INPUT.lock().unwrap_or_else(|e| e.into_inner()) = Some((s.clone(), local_time()));
     // Prime the read-only local model on the worker. No foreground radio reads.
     estimate::project(&mut s);
-    s
+    probe_status::Observation {
+        readings: s,
+        complete: inventory_complete,
+        persisted: storage_ok,
+        observed_seconds: unix_now(),
+    }
 }
 pub(crate) fn current_display() -> Option<[Sample; 2]> {
     let (mut s, at) = DISPLAY_INPUT

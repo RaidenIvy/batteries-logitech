@@ -1,5 +1,6 @@
 //! Fenêtre Win32 invisible, boucle de messages et icônes de notification.
 //! Le fil d'interface n'attend jamais une réponse de périphérique.
+use crate::probe_status::{Observation, ProbeStatus};
 use crate::{
     extras::{Item, Kind},
     Sample, State,
@@ -543,7 +544,7 @@ fn connected_choices(
         .filter(move |(_, c)| c.connected == connected)
 }
 
-fn submenu(parent: HMENU, choices: &[Choice], scanned: bool, connected: bool) {
+fn submenu(parent: HMENU, choices: &[Choice], status: &ProbeStatus, connected: bool) {
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
@@ -566,7 +567,7 @@ fn submenu(parent: HMENU, choices: &[Choice], scanned: bool, connected: bool) {
                 menu,
                 MF_STRING | MF_GRAYED,
                 0,
-                if scanned {
+                if status.complete() {
                     if connected {
                         w!("Aucun autre appareil connecté")
                     } else {
@@ -603,7 +604,7 @@ fn open_menu(
     estimate: bool,
     primary: [&Sample; 2],
     choices: &[Choice],
-    scanned: bool,
+    status: &ProbeStatus,
 ) -> i32 {
     unsafe {
         let menu = CreatePopupMenu();
@@ -629,9 +630,12 @@ fn open_menu(
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, utf16z(&c.name).as_ptr());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        submenu(menu, choices, scanned, true);
-        submenu(menu, choices, scanned, false);
+        let caption = status.caption(crate::unix_now());
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, utf16z(&caption).as_ptr());
+        submenu(menu, choices, status, true);
+        submenu(menu, choices, status, false);
         AppendMenuW(menu, MF_STRING, 1, w!("Actualiser maintenant"));
+        AppendMenuW(menu, MF_STRING, 5, w!("Diagnostic des relevés"));
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(
             menu,
@@ -714,7 +718,7 @@ impl Scheduler {
 }
 
 pub fn run(
-    scan: fn() -> [Sample; 2],
+    scan: fn() -> Observation<[Sample; 2]>,
     autorun: fn() -> bool,
     set_autorun: fn(bool) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -771,13 +775,13 @@ pub fn run(
         )
     };
     let (jobs, requests) = mpsc::sync_channel::<()>(1);
-    let (out, incoming) = mpsc::channel::<[Sample; 2]>();
+    let (out, incoming) = mpsc::channel::<Result<Observation<[Sample; 2]>, ()>>();
     let win = hwnd as usize;
     let worker = std::thread::Builder::new()
         .name("battery-reader".into())
         .spawn(move || {
             while let Ok(()) = requests.recv() {
-                let result = std::panic::catch_unwind(scan).unwrap_or_else(|_| blank());
+                let result = std::panic::catch_unwind(scan).map_err(|_| ());
                 if out.send(result).is_err() {
                     break;
                 }
@@ -815,7 +819,7 @@ pub fn run(
         })
         .collect();
     let mut cursor = 3;
-    let mut scanned = false;
+    let mut status = ProbeStatus::default();
     let mut side = dimensions(hwnd);
     unsafe {
         SetTimer(hwnd, PERIOD, PERIOD_MS, None);
@@ -879,15 +883,20 @@ pub fn run(
                     }
                 }
                 Event::Result => {
-                    while let Ok(samples) = incoming.try_recv() {
-                        update_samples(
-                            &mut slots,
-                            crate::current_display().unwrap_or(samples),
-                            hwnd,
-                            side,
-                        );
+                    while let Ok(outcome) = incoming.try_recv() {
+                        match outcome {
+                            Ok(obs) => {
+                                status.observe(&obs);
+                                update_samples(
+                                    &mut slots,
+                                    crate::current_display().unwrap_or(obs.readings),
+                                    hwnd,
+                                    side,
+                                );
+                            }
+                            Err(()) => status.fail(),
+                        }
                     }
-                    scanned = true;
                     reconcile(&mut slots, &mut cursor, &crate::extra_items(), |s, c| {
                         apply_change(hwnd, side, s, c)
                     });
@@ -916,9 +925,29 @@ pub fn run(
                         estimate,
                         [&slots[0].sample, &slots[1].sample],
                         &choices,
-                        scanned,
+                        &status,
                     ) {
                         1 => scheduler.start(hwnd),
+                        5 => {
+                            let mut detail = status.caption(crate::unix_now());
+                            detail.push_str("\n\n");
+                            for slot in slots.iter().take(2) {
+                                detail
+                                    .push_str(&primary_menu_line(&slot.sample).replace("&&", "&"));
+                                detail.push('\n');
+                            }
+                            detail.push_str(
+                                "\nDiagnostic local : aucune recherche radio supplémentaire.",
+                            );
+                            unsafe {
+                                MessageBoxW(
+                                    hwnd,
+                                    utf16z(&detail).as_ptr(),
+                                    w!("État des relevés de batterie"),
+                                    MB_OK,
+                                );
+                            }
+                        }
                         2 => {
                             if let Err(e) = set_autorun(!enabled) {
                                 unsafe {
