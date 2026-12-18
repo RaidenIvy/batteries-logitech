@@ -1216,8 +1216,15 @@ mod tests {
         unsafe {
             let menu = CreatePopupMenu();
             assert!(!menu.is_null());
-            submenu(menu, &choices, true, true);
-            submenu(menu, &choices, true, false);
+            let mut status = ProbeStatus::default();
+            status.observe(&Observation {
+                readings: (),
+                complete: true,
+                persisted: true,
+                observed_seconds: 1,
+            });
+            submenu(menu, &choices, &status, true);
+            submenu(menu, &choices, &status, false);
             let sub = GetSubMenu(menu, 0);
             let count = GetMenuItemCount(sub);
             let known = GetSubMenu(menu, 1);
