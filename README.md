@@ -10,13 +10,13 @@ Suis ta souris et ton casque Logitech près de l’horloge et ajoute les accesso
 2. Double-clique sur `BatteriesLogitech.exe`. Il s’installe pour ton compte, sans droits administrateur ni installation de Rust. Une seule instance tourne par session, sans console.
 3. Si Windows replie une icône, fais-la glisser du chevron vers l’horloge. L’utilitaire conserve les deux identifiants historiques et attribue aux accessoires un identifiant stable.
 
-Le démarrage à l’ouverture de session est activé à l’installation. Tu peux le décocher dans le menu au clic droit sur l’une ou l’autre icône. Ce menu permet aussi d’actualiser les niveaux ou de quitter. Une lecture suit les changements de connexion, la sortie de veille et, à défaut, intervient toutes les 60 secondes.
+Le démarrage à l’ouverture de session est activé à l’installation. Tu peux le décocher dans le menu au clic gauche ou droit sur une icône. Ce menu permet aussi d’actualiser les niveaux ou de quitter. Une lecture suit les changements de connexion, la sortie de veille et, à défaut, intervient toutes les 60 secondes.
 
 ## Ajouter un clavier, une enceinte ou un autre accessoire
 
-1. Associe l’appareil à Windows en Bluetooth, ou branche-le en USB.
-2. Fais un **clic droit sur une icône → Appareils supplémentaires**, puis coche son nom. Utilise **Actualiser maintenant** si tu viens de le connecter.
-3. Une icône indépendante apparaît. Décoche le même nom pour la retirer. La sélection est gardée à la prochaine ouverture de session.
+1. Utilise un appareil déjà connu de Windows en Bluetooth, ou branche-le en USB.
+2. Fais un **clic sur une icône → Connectés**, puis coche son nom. Utilise **Actualiser maintenant** si tu viens de le connecter.
+3. Une icône indépendante apparaît. Décoche le même nom pour la retirer. Si l’appareil s’est déconnecté, retrouve-le dans **Hors ligne ou à vérifier**. La sélection est gardée à la prochaine ouverture de session.
 
 Tu peux suivre plusieurs accessoires de même catégorie. Les pictogrammes distinguent les souris, claviers, casques, enceintes, manettes, stylets et autres périphériques. Aucun accessoire supplémentaire n’est épinglé par défaut. Un appareil associé peut être proposé même hors connexion. Un « ? » signifie qu’il manque une mesure exploitable. Pour un appareil épinglé qui se déconnecte, les deux marques ambre et la limite de mémoire de trois heures s’appliquent aussi.
 
@@ -37,7 +37,7 @@ Tu peux suivre plusieurs accessoires de même catégorie. Les pictogrammes disti
 
 ## Compatibilité
 
-L’utilitaire cherche d’abord le [niveau de batterie publié par Windows](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife). En Bluetooth classique, la disponibilité dépend du pilote et des profils de l’accessoire. Pour un appareil associé en **Bluetooth basse consommation (BLE)**, le logiciel peut aussi lire le service de batterie standard. Il réserve cette interrogation aux appareils suivis. En USB, les accessoires supplémentaires doivent exposer une batterie identifiable à Windows. Un récepteur propriétaire sans jauge standard peut nécessiter un lecteur propre au modèle.
+L’utilitaire cherche d’abord le [niveau de batterie publié par Windows](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife). Windows fournit l’inventaire des appareils associés ou déjà connectés. Un appareil connecté peut être listé même si sa catégorie ou son niveau sont inconnus ; l’absence de mesure n’est jamais convertie en 0 %. En Bluetooth classique, la disponibilité dépend du pilote et des profils de l’accessoire. Pour un appareil associé en **Bluetooth basse consommation (BLE)**, le logiciel peut aussi lire le service de batterie standard. Il réserve cette interrogation aux appareils suivis. En USB, les accessoires supplémentaires doivent exposer une batterie identifiable à Windows. Un récepteur propriétaire sans jauge standard peut nécessiter un lecteur propre au modèle.
 
 Deux modèles disposent d’une lecture USB dédiée via le protocole Logitech HID++.
 
@@ -50,7 +50,7 @@ L’option **Estimer le % du casque**, activée par défaut, utilise le profil d
 
 ### JBL Flip 3 en Bluetooth classique
 
-Dans **Appareils supplémentaires**, coche **JBL Flip 3**. Si Windows ne fournit pas la batterie, l’utilitaire peut interroger directement cette enceinte connectée via son port série Bluetooth (SPP). Cette lecture dédiée vise la Flip 3 d’origine. Les Flip 3 SE, Essential et autres générations ne sont pas couvertes par ce lecteur.
+Dans **Connectés**, coche **JBL Flip 3**. Si Windows ne fournit pas la batterie, l’utilitaire peut interroger directement cette enceinte connectée via son port série Bluetooth (SPP). Cette lecture dédiée vise la Flip 3 d’origine. Les Flip 3 SE, Essential et autres générations ne sont pas couvertes par ce lecteur.
 
 L’icône affiche le pourcentage envoyé par l’enceinte. Le survol indique aussi son équivalent en cinq barres et l’état de charge. Par exemple, un relevé de 60 % donne **3/5**. Les barres sont une représentation du pourcentage par tranches de 20 points. Le logiciel ne prétend pas lire individuellement les cinq voyants physiques. Une déconnexion conserve la dernière mesure selon la règle habituelle des trois heures. Une réponse absente, tronquée ou non reconnue ne crée pas de mesure.
 
@@ -72,7 +72,7 @@ cargo build --release --locked
 
 Le binaire est généré dans `target\release\BatteriesLogitech.exe` par défaut.
 
-Pour exporter le diagnostic depuis PowerShell, exécute `.\BatteriesLogitech.exe --diagnostic diagnostic.txt` depuis le dossier contenant l’exécutable. Le fichier indique les appareils détectés, leur type, leur état et ceux qui ont une icône. Ce rapport contient des noms d’appareils personnels. Relis-le avant de le partager.
+Pour exporter le diagnostic depuis PowerShell, exécute `.\BatteriesLogitech.exe --diagnostic diagnostic.txt` depuis le dossier contenant l’exécutable. Le fichier indique les appareils détectés, leur type, leur état et ceux qui ont une icône. Ce rapport contient des noms d’appareils personnels. Relis-le avant de le partager. L’option --diagnostic-passif diagnostic.txt interroge uniquement l’inventaire et les données de Windows : ni GATT, ni HID++, ni lecture série JBL, ni écriture de préférences. Elle peut tourner à côté de la version déjà installée.
 
 ## Licence
 

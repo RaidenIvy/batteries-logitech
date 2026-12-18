@@ -218,6 +218,15 @@ fn run() -> io::Result<()> {
     match args.as_slice() {
         [arg] if arg == "--desinstaller" => return session::uninstall(),
         [arg] if arg == "--mettre-a-jour" => return session::update(),
+        [arg, file] if arg == "--diagnostic-passif" => {
+            let (primary, inventory, _) = winbattery::scan_passive();
+            let mut out = format!("Batteries Logitech {} · Diagnostic Windows passif\r\nInventaire complet : {}\r\n",
+                env!("CARGO_PKG_VERSION"), if inventory.complete { "oui" } else { "non" });
+            for sample in primary.into_iter().flatten().chain(inventory.devices.into_iter().map(|d| d.sample)) {
+                out.push_str(&format!("{} · {} · {}\r\n", sample.name, sample.link, sample.state.readable()));
+            }
+            return fs::write(Path::new(file), out);
+        }
         [arg, file] if arg == "--diagnostic" => {
             // Une deuxième sonde ne doit pas interférer avec le dialogue radio en cours.
             if let Some(_instance) = session::lock("Session")? {
@@ -231,7 +240,7 @@ fn run() -> io::Result<()> {
         [] => (),
         _ => {
             return Err(io::Error::other(
-                "Options disponibles : --diagnostic <fichier>, --mettre-a-jour, --desinstaller.",
+                "Options disponibles : --diagnostic <fichier>, --diagnostic-passif <fichier>, --mettre-a-jour, --desinstaller.",
             ))
         }
     }

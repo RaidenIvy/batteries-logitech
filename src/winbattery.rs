@@ -663,6 +663,10 @@ fn direct_endpoint(
         && identified
         && kind == Kind::Speaker
 }
+fn connected_generic(connected: Option<bool>, name: &str, virtual_device: bool) -> Option<Kind> {
+    (connected == Some(true) && !name.trim().is_empty() && !virtual_device && !is_virtual(name))
+        .then_some(Kind::Other)
+}
 fn inspect_bt(
     di: &DeviceInformation,
     le: bool,
@@ -707,6 +711,7 @@ fn inspect_bt(
     let native = device_life(di)
         .or_else(|| c.and_then(device_life))
         .or_else(|| g.and_then(|g| g.levels.value()));
+    let connected = prop(di, CONNECTED).and_then(|p| p.GetBoolean().ok());
     let kind = kind_for(
         &name,
         &categories(c),
@@ -715,8 +720,14 @@ fn inspect_bt(
         major,
         minor,
         native.is_some(),
-    )?;
-    let connected = prop(di, CONNECTED).and_then(|p| p.GetBoolean().ok());
+    )
+    .or_else(|| {
+        connected_generic(
+            connected,
+            &name,
+            g.is_some_and(|group| group.virtual_device),
+        )
+    })?;
     let rank = match connected {
         Some(true) if native.is_some() => 7,
         Some(true) => 4,
@@ -768,11 +779,26 @@ fn inspect_bt(
     })
 }
 fn selector(le: bool) -> Option<HSTRING> {
-    if le {
-        BluetoothLEDevice::GetDeviceSelectorFromPairingState(true).ok()
+    // Enumerate only endpoints that Windows already knows as paired or connected.
+    // No advertisement scan, pairing, wake-up, or audio/profile switching.
+    let (paired, connected) = if le {
+        (
+            BluetoothLEDevice::GetDeviceSelectorFromPairingState(true).ok()?,
+            BluetoothLEDevice::GetDeviceSelectorFromConnectionStatus(
+                BluetoothConnectionStatus::Connected,
+            )
+            .ok()?,
+        )
     } else {
-        BluetoothDevice::GetDeviceSelectorFromPairingState(true).ok()
-    }
+        (
+            BluetoothDevice::GetDeviceSelectorFromPairingState(true).ok()?,
+            BluetoothDevice::GetDeviceSelectorFromConnectionStatus(
+                BluetoothConnectionStatus::Connected,
+            )
+            .ok()?,
+        )
+    };
+    Some(HSTRING::from(format!("({paired}) OR ({connected})")))
 }
 fn paired(le: bool) -> Option<Vec<DeviceInformation>> {
     let p = props(&[
@@ -1105,6 +1131,16 @@ fn remember(names: &mut NamesByRole, found: Option<Vec<Candidate>>, le: bool) ->
 /// Passive inventory first. Active GATT traffic is reserved for selected slots with
 /// a connected LE transport and no usable battery property from Windows.
 pub fn scan_identified(pinned: &[u128]) -> ([Option<Sample>; 2], Inventory, PrimaryIds) {
+    scan_windows(pinned, gatt)
+}
+pub fn scan_passive() -> ([Option<Sample>; 2], Inventory, PrimaryIds) {
+    // No pins: the dedicated JBL connector is never selected. Never query GATT here.
+    scan_windows(&[], |_, _| None)
+}
+fn scan_windows(
+    pinned: &[u128],
+    query: impl FnMut(&HSTRING, Instant) -> Option<u8>,
+) -> ([Option<Sample>; 2], Inventory, PrimaryIds) {
     let _apartment = Apartment::new(false);
     let (groups, pnp_ok) = pnp();
     let endpoints = [(true, paired(true)), (false, paired(false))];
@@ -1134,7 +1170,7 @@ pub fn scan_identified(pinned: &[u128]) -> ([Option<Sample>; 2], Inventory, Prim
         pinned,
         pnp_ok && failures == 0 && cache.complete,
         radio_ids(&groups, pnp_ok),
-        gatt,
+        query,
     );
     if failures == 2 || !pnp_ok {
         for (i, s) in out.iter_mut().enumerate() {
@@ -1263,6 +1299,22 @@ mod tests {
         assert_eq!(v[0].id, 3);
         remember(&mut names, Some(vec![]), true);
         assert_eq!(names, [None, None])
+    }
+    #[test]
+    fn connected_unknown_category_does_not_require_a_battery_value() {
+        assert_eq!(
+            connected_generic(Some(true), "Accessoire de mesure", false),
+            Some(Kind::Other)
+        );
+        for connected in [None, Some(false)] {
+            assert_eq!(
+                connected_generic(connected, "Accessoire de mesure", false),
+                None
+            );
+        }
+        assert_eq!(connected_generic(Some(true), "Virtual audio", false), None);
+        assert_eq!(connected_generic(Some(true), "Audio", true), None);
+        assert_eq!(connected_generic(Some(true), " ", false), None);
     }
     #[test]
     fn no_invented_percentage() {
@@ -1561,7 +1613,7 @@ mod tests {
                 }
             }
         }
-        let (base, inv, ids) = scan_identified(&[]);
+        let (base, inv, ids) = scan_passive();
         println!(
             "Identités Windows disponibles : {:?} ; sources radio identifiées : {:?}",
             ids.windows.map(|i| i.is_some()),
