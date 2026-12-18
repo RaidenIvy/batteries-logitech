@@ -77,3 +77,7 @@ Pour exporter le diagnostic depuis PowerShell, exécute `.\BatteriesLogitech.exe
 ## Licence
 
 Le code original est distribué sous [licence MIT](LICENSE). Les [dépendances tierces](THIRD-PARTY.md) conservent leurs licences respectives. Le profil de batterie de G HUB n’est pas redistribué. Ce projet est indépendant de Logitech.
+
+## Fraîcheur et diagnostic
+
+Le menu affiche l'âge du dernier relevé et distingue inventaire complet, inventaire partiel, lecture interrompue et cache non enregistré. Une lecture interrompue ne remplace pas le dernier relevé par des zéros ou par un faux appareil hors ligne. **Diagnostic des relevés** ouvre le résumé local sans déclencher une lecture radio ; **Actualiser maintenant** repasse par le contrôle de cadence habituel.
