@@ -27,6 +27,8 @@ const IDS: [GUID; 2] = [
 const DEVICES: [&str; 2] = ["Souris Logitech", "Casque Logitech"];
 const WAKE: u32 = WM_APP + 1;
 const ICON: u32 = WM_APP + 2;
+// shellapi.h: NIN_KEYSELECT is NIN_SELECT | NINF_KEY (1).
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const RESULTS: u32 = WM_APP + 3;
 const CHANGED: u32 = WM_APP + 4;
 const PERIOD: usize = 1;
@@ -123,7 +125,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 fn callback_id(lp: LPARAM) -> Option<u16> {
     let message = lp as u32;
     let id = (message >> 16) as u16;
-    (message & 0xffff == WM_CONTEXTMENU && id != 0).then_some(id)
+    (matches!(
+        message & 0xffff,
+        WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT
+    ) && id != 0)
+        .then_some(id)
 }
 fn glyph(kind: Kind) -> usize {
     match kind {
@@ -476,7 +482,8 @@ struct Choice {
     id: u128,
     name: String,
     pinned: bool,
-    offline: bool,
+    connected: bool,
+    level: String,
 }
 fn menu_choices(items: &[Item]) -> Vec<Choice> {
     let mut seen = BTreeSet::new();
@@ -493,7 +500,12 @@ fn menu_choices(items: &[Item]) -> Vec<Choice> {
                 id: d.id,
                 name,
                 pinned: item.pinned,
-                offline: matches!(d.sample.state, State::Offline | State::Cached { .. }),
+                connected: match &d.sample.state {
+                    State::Offline | State::Cached { .. } => false,
+                    State::Unavailable => d.sample.link.ends_with(" · connecté"),
+                    _ => true,
+                },
+                level: detail(&d.sample.state).replace('\n', " · "),
             }
         })
         .collect();
@@ -512,10 +524,7 @@ fn menu_choices(items: &[Item]) -> Vec<Choice> {
         start = end;
     }
     for c in &mut v {
-        if c.offline {
-            c.name.push_str(" · déconnecté");
-        }
-        c.name = c.name.replace('&', "&&");
+        c.name = format!("{} · {}", c.name, c.level).replace('&', "&&");
     }
     v
 }
@@ -523,53 +532,76 @@ fn selection(command: i32, choices: &[Choice]) -> Option<(u128, bool)> {
     let i = usize::try_from(command.checked_sub(MENU_FIRST)?).ok()?;
     choices.get(i).map(|v| (v.id, !v.pinned))
 }
-fn submenu(parent: HMENU, choices: &[Choice], scanned: bool) {
+
+fn connected_choices(
+    choices: &[Choice],
+    connected: bool,
+) -> impl Iterator<Item = (usize, &Choice)> {
+    choices
+        .iter()
+        .enumerate()
+        .filter(move |(_, c)| c.connected == connected)
+}
+
+fn submenu(parent: HMENU, choices: &[Choice], scanned: bool, connected: bool) {
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return;
         }
-        if choices.is_empty() {
+        let mut count = 0;
+        for (i, c) in connected_choices(choices, connected)
+            .take_while(|(i, _)| *i <= (u16::MAX as i32 - MENU_FIRST) as usize)
+        {
+            AppendMenuW(
+                menu,
+                MF_STRING | if c.pinned { MF_CHECKED } else { 0 },
+                MENU_FIRST as usize + i,
+                utf16z(&c.name).as_ptr(),
+            );
+            count += 1;
+        }
+        if count == 0 {
             AppendMenuW(
                 menu,
                 MF_STRING | MF_GRAYED,
                 0,
                 if scanned {
-                    w!("Aucun appareil supplémentaire détecté")
+                    if connected {
+                        w!("Aucun autre appareil connecté")
+                    } else {
+                        w!("Aucun autre appareil connu")
+                    }
                 } else {
                     w!("Recherche en cours…")
                 },
             );
-        } else {
-            for (i, c) in choices
-                .iter()
-                .enumerate()
-                .take((u16::MAX as i32 - MENU_FIRST + 1) as usize)
-            {
-                AppendMenuW(
-                    menu,
-                    MF_STRING | if c.pinned { MF_CHECKED } else { 0 },
-                    MENU_FIRST as usize + i,
-                    utf16z(&c.name).as_ptr(),
-                );
-            }
         }
-        if AppendMenuW(
-            parent,
-            MF_POPUP,
-            menu as usize,
-            w!("Appareils supplémentaires"),
-        ) == 0
-        {
+        let title = if connected {
+            w!("Connectés")
+        } else {
+            w!("Hors ligne ou à vérifier")
+        };
+        if AppendMenuW(parent, MF_POPUP, menu as usize, title) == 0 {
             DestroyMenu(menu);
         }
     }
+}
+
+fn primary_menu_line(s: &Sample) -> String {
+    format!(
+        "{} · {}",
+        compact(&s.name, 48),
+        detail(&s.state).replace('\n', " · ")
+    )
+    .replace('&', "&&")
 }
 fn open_menu(
     hwnd: HWND,
     key: Key,
     autostart: bool,
     estimate: bool,
+    primary: [&Sample; 2],
     choices: &[Choice],
     scanned: bool,
 ) -> i32 {
@@ -578,8 +610,29 @@ fn open_menu(
         if menu.is_null() {
             return 0;
         }
+
+        AppendMenuW(
+            menu,
+            MF_STRING | MF_GRAYED,
+            0,
+            w!("FAVORIS · ZONE DE NOTIFICATION"),
+        );
+        for s in primary {
+            AppendMenuW(
+                menu,
+                MF_STRING | MF_GRAYED,
+                0,
+                utf16z(&primary_menu_line(s)).as_ptr(),
+            );
+        }
+        for c in choices.iter().filter(|c| c.pinned) {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, utf16z(&c.name).as_ptr());
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        submenu(menu, choices, scanned, true);
+        submenu(menu, choices, scanned, false);
         AppendMenuW(menu, MF_STRING, 1, w!("Actualiser maintenant"));
-        submenu(menu, choices, scanned);
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(
             menu,
             MF_STRING | if estimate { MF_CHECKED } else { 0 },
@@ -856,7 +909,15 @@ pub fn run(
                     let choices = menu_choices(&items);
                     let enabled = autorun();
                     let estimate = crate::estimate::enabled();
-                    match open_menu(hwnd, key, enabled, estimate, &choices, scanned) {
+                    match open_menu(
+                        hwnd,
+                        key,
+                        enabled,
+                        estimate,
+                        [&slots[0].sample, &slots[1].sample],
+                        &choices,
+                        scanned,
+                    ) {
                         1 => scheduler.start(hwnd),
                         2 => {
                             if let Err(e) = set_autorun(!enabled) {
@@ -1079,6 +1140,31 @@ mod tests {
     }
 
     #[test]
+    fn connected_without_a_level_is_not_offline_or_zero() {
+        let mut item = choice_item(5, "Capteur", false, Kind::Other, State::Unavailable);
+        item.device.sample.link = "Bluetooth LE · Windows · connecté".into();
+        let unverified = choice_item(
+            9,
+            "Appareil en veille",
+            false,
+            Kind::Other,
+            State::Unavailable,
+        );
+        let choices = menu_choices(&[item, unverified]);
+        let connected: Vec<_> = connected_choices(&choices, true).collect();
+        assert_eq!(connected.len(), 1);
+        assert_eq!(connected[0].1.name, "Capteur · Niveau indisponible");
+        assert_eq!(
+            selection(MENU_FIRST + connected[0].0 as i32, &choices),
+            Some((5, true))
+        );
+        assert_eq!(connected_choices(&choices, false).count(), 1);
+        for event in [NIN_SELECT, NIN_KEYSELECT, WM_CONTEXTMENU] {
+            assert_eq!(callback_id(((7u32 << 16) | event) as LPARAM), Some(7));
+        }
+    }
+
+    #[test]
     fn menu_routes_using_its_snapshot_and_escapes_device_names() {
         let a = choice_item(
             21,
@@ -1091,7 +1177,7 @@ mod tests {
         let choices = menu_choices(&[b, a]);
         assert_eq!(
             (choices[0].name.as_str(), choices[1].name.as_str()),
-            ("A&&B Media", "Console · déconnecté")
+            ("A&&B Media · 75 %", "Console · Déconnecté")
         );
         assert_eq!(selection(MENU_FIRST, &choices), Some((21, true)));
         assert_eq!(selection(MENU_FIRST + 1, &choices), Some((34, false)));
@@ -1101,13 +1187,16 @@ mod tests {
         unsafe {
             let menu = CreatePopupMenu();
             assert!(!menu.is_null());
-            submenu(menu, &choices, true);
+            submenu(menu, &choices, true, true);
+            submenu(menu, &choices, true, false);
             let sub = GetSubMenu(menu, 0);
             let count = GetMenuItemCount(sub);
-            let ids = [GetMenuItemID(sub, 0), GetMenuItemID(sub, 1)];
-            let checked = GetMenuState(sub, MENU_FIRST as u32 + 1, MF_BYCOMMAND) & MF_CHECKED != 0;
+            let known = GetSubMenu(menu, 1);
+            let ids = [GetMenuItemID(sub, 0), GetMenuItemID(known, 0)];
+            let checked =
+                GetMenuState(known, MENU_FIRST as u32 + 1, MF_BYCOMMAND) & MF_CHECKED != 0;
             DestroyMenu(menu);
-            assert_eq!(count, 2);
+            assert_eq!(count, 1);
             assert_eq!(ids, [MENU_FIRST as u32, MENU_FIRST as u32 + 1]);
             assert!(checked);
         }
