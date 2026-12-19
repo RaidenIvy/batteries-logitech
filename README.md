@@ -1,8 +1,6 @@
 # Batteries Logitech pour Windows 11
 
-Suis ta souris et ton casque Logitech près de l’horloge et ajoute les accessoires Bluetooth ou USB de ton choix, y compris d’autres marques. Chacun a sa propre icône. Le pictogramme identifie sa catégorie, le nombre donne son niveau et le survol précise son nom.
-
-![Exemples des icônes de souris et de casque avec niveau mesuré, estimation, niveau bas et dernière mesure mémorisée.](docs/apercu-icones.png)
+Suis ta souris et ton casque Logitech près de l’horloge et ajoute les accessoires Bluetooth ou USB de ton choix, y compris d’autres marques. Chacun a son propre indicateur monochrome. Le chiffre en Segoe UI donne le niveau ; survole-le pour retrouver le nom de l’appareil.
 
 ## Installer
 
@@ -18,9 +16,7 @@ Le démarrage à l’ouverture de session est activé à l’installation. Tu pe
 2. Fais un **clic sur une icône → Connectés**, puis coche son nom. Utilise **Actualiser maintenant** si tu viens de le connecter.
 3. Une icône indépendante apparaît. Décoche le même nom pour la retirer. Si l’appareil s’est déconnecté, retrouve-le dans **Hors ligne ou à vérifier**. La sélection est gardée à la prochaine ouverture de session.
 
-Tu peux suivre plusieurs accessoires de même catégorie. Les pictogrammes distinguent les souris, claviers, casques, enceintes, manettes, stylets et autres périphériques. Aucun accessoire supplémentaire n’est épinglé par défaut. Un appareil associé peut être proposé même hors connexion. Un « ? » signifie qu’il manque une mesure exploitable. Pour un appareil épinglé qui se déconnecte, les deux marques ambre et la limite de mémoire de trois heures s’appliquent aussi.
-
-![Exemples pour un clavier, une manette, une enceinte, un stylet et un autre appareil.](docs/appareils-supplementaires.png)
+Tu peux suivre plusieurs accessoires de même catégorie. Aucun accessoire supplémentaire n’est épinglé par défaut. Un appareil associé peut être proposé même hors connexion. Un « ? » signifie qu’il manque une mesure exploitable. Pour un appareil épinglé qui se déconnecte, les deux marques et la limite de mémoire de trois heures s’appliquent aussi.
 
 ## Lire les icônes
 
@@ -29,10 +25,10 @@ Tu peux suivre plusieurs accessoires de même catégorie. Les pictogrammes disti
 | Nombre seul ou suivi de `%` | Pourcentage mesuré et transmis par l’appareil. Le signe `%` est omis s’il réduit trop les chiffres. |
 | `≈` | Pourcentage estimé par l’utilitaire à partir de la tension transmise par le casque PRO X Wireless et du profil de décharge de ce modèle. |
 | `V` | Tension mesurée de la batterie du casque, en volts, sans conversion en pourcentage. |
-| Fond rouge sombre | Niveau en direct de **20 % ou moins**, mesuré ou estimé. |
+| Trait sous le niveau | Niveau en direct de **20 % ou moins**, mesuré ou estimé. |
 | `+` ou `P` | Casque en charge ou charge complète, en mode estimation. |
 | `F` ou `C` | Niveau qualitatif « Faible » ou « Critique ». |
-| Deux traits ambre | Appareil déconnecté. Sa dernière mesure reste visible jusqu’à trois heures après la lecture. Son heure figure au survol. |
+| Deux traits sous le niveau | Appareil déconnecté. Sa dernière mesure reste visible jusqu’à trois heures après la lecture. Son heure figure au survol. |
 | Tiret gris ou `?` | Déconnecté sans mesure récente, ou niveau indisponible. |
 
 ## Compatibilité

@@ -131,17 +131,6 @@ fn callback_id(lp: LPARAM) -> Option<u16> {
     ) && id != 0)
         .then_some(id)
 }
-fn glyph(kind: Kind) -> usize {
-    match kind {
-        Kind::Mouse => 0,
-        Kind::Headset => 1,
-        Kind::Keyboard => 2,
-        Kind::Gamepad => 3,
-        Kind::Speaker => 4,
-        Kind::Pen => 5,
-        Kind::Other => 6,
-    }
-}
 fn compact(s: &str, limit: usize) -> String {
     let mut name = String::new();
     for word in s
@@ -259,8 +248,8 @@ impl Drop for Icon {
         }
     }
 }
-fn make_icon(slot: usize, state: &State, side: usize) -> Option<Icon> {
-    let pixels = icons::raster(slot, state, side);
+fn make_icon(state: &State, side: usize) -> Option<Icon> {
+    let pixels = icons::raster(state, side)?;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -359,7 +348,7 @@ struct Slot {
 }
 impl Slot {
     fn present(&mut self, hwnd: HWND, side: usize) {
-        let Some(icon) = make_icon(glyph(self.kind), &self.sample.state, side) else {
+        let Some(icon) = make_icon(&self.sample.state, side) else {
             self.registered = false;
             unsafe {
                 SetTimer(hwnd, REPAIR, 4000, None);
@@ -1100,8 +1089,8 @@ mod tests {
     #[test]
     fn native_icons_are_created_at_standard_dpis() {
         for side in [16, 20, 24, 32, 48] {
-            for i in 0..2 {
-                let icon = make_icon(i, &State::Percent(100), side).unwrap();
+            for state in [State::Percent(100), State::Unavailable] {
+                let icon = make_icon(&state, side).unwrap();
                 unsafe {
                     let mut info = ICONINFO::default();
                     assert_ne!(GetIconInfo(icon.0, &mut info), 0);
