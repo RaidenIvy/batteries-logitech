@@ -248,8 +248,8 @@ impl Drop for Icon {
         }
     }
 }
-fn make_icon(state: &State, side: usize) -> Option<Icon> {
-    let pixels = icons::raster(state, side)?;
+fn make_icon(kind: Kind, state: &State, side: usize) -> Option<Icon> {
+    let pixels = icons::raster(kind, state, side)?;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -348,7 +348,7 @@ struct Slot {
 }
 impl Slot {
     fn present(&mut self, hwnd: HWND, side: usize) {
-        let Some(icon) = make_icon(&self.sample.state, side) else {
+        let Some(icon) = make_icon(self.kind, &self.sample.state, side) else {
             self.registered = false;
             unsafe {
                 SetTimer(hwnd, REPAIR, 4000, None);
@@ -1090,7 +1090,7 @@ mod tests {
     fn native_icons_are_created_at_standard_dpis() {
         for side in [16, 20, 24, 32, 48] {
             for state in [State::Percent(100), State::Unavailable] {
-                let icon = make_icon(&state, side).unwrap();
+                let icon = make_icon(Kind::Mouse, &state, side).unwrap();
                 unsafe {
                     let mut info = ICONINFO::default();
                     assert_ne!(GetIconInfo(icon.0, &mut info), 0);

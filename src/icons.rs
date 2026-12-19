@@ -1,5 +1,5 @@
-//! Native Segoe UI text, without a badge background or device artwork.
-use crate::{model::Power, State};
+//! Windows icon fonts and Segoe UI levels in a transparent tray badge.
+use crate::{extras::Kind, model::Power, State};
 use std::mem::size_of;
 use std::ptr::null_mut;
 use windows_sys::{core::w, Win32::Graphics::Gdi::*};
@@ -88,12 +88,28 @@ fn mark(state: &State) -> Mark {
     }
 }
 
+/// Microsoft Segoe Fluent Icons catalog (also supported by Segoe MDL2 Assets).
+/// Keep the known system glyphs, rather than bundling artwork.
+fn glyph(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Mouse => "\u{e962}",
+        Kind::Headset => "\u{e95b}",
+        Kind::Keyboard => "\u{e765}",
+        Kind::Gamepad => "\u{e7fc}",
+        Kind::Speaker => "\u{e767}",
+        Kind::Pen => "\u{edfb}",
+        Kind::Other => "\u{e702}",
+    }
+}
+
 /// Render with Windows GDI then crop to actual (not typographic) ink bounds.
 fn gdi_text(
     text: &str,
     max_w: usize,
     max_h: usize,
     side: usize,
+    family: *const u16,
+    symbol: bool,
 ) -> Option<(Vec<bool>, usize, usize)> {
     let wide: Vec<_> = text.encode_utf16().collect();
     let scratch = side * 4;
@@ -133,7 +149,7 @@ fn gdi_text(
                 0,
                 0,
                 0,
-                FW_SEMIBOLD as i32,
+                if symbol { FW_NORMAL } else { FW_SEMIBOLD } as i32,
                 0,
                 0,
                 0,
@@ -142,14 +158,26 @@ fn gdi_text(
                 CLIP_DEFAULT_PRECIS as u32,
                 NONANTIALIASED_QUALITY as u32,
                 DEFAULT_PITCH as u32,
-                w!("Segoe UI"),
+                family,
             );
             if font.is_null() {
                 break;
             }
             let old = SelectObject(dc, font);
             std::ptr::write_bytes(bits.cast::<u32>(), 0, scratch * scratch);
-            let ok = TextOutW(dc, 3, 0, wide.as_ptr(), wide.len() as i32) != 0;
+            let mut glyph_id = 0u16;
+            let supported = !symbol
+                || (wide.len() == 1
+                    && GetGlyphIndicesW(
+                        dc,
+                        wide.as_ptr(),
+                        1,
+                        &mut glyph_id,
+                        GGI_MARK_NONEXISTING_GLYPHS,
+                    ) != u32::MAX
+                    && glyph_id != u16::MAX
+                    && glyph_id != 0);
+            let ok = supported && TextOutW(dc, 3, 0, wide.as_ptr(), wide.len() as i32) != 0;
             GdiFlush();
             SelectObject(dc, old);
             DeleteObject(font);
@@ -186,30 +214,114 @@ fn gdi_text(
         out
     }
 }
-pub(super) fn raster(state: &State, side: usize) -> Option<Vec<u32>> {
+pub(super) fn raster(kind: Kind, state: &State, side: usize) -> Option<Vec<u32>> {
     let side = side.clamp(16, 128);
     let status = mark(state);
     let area_h = side
         - if status == Mark::None {
             0
         } else {
-            (side / 4).max(4)
+            (side / 6).max(3)
         };
     let margin = (side / 16).max(1);
-    let (text, w, h) = gdi_text(
-        &label(state, side),
-        side - 2 * margin,
-        (area_h - 2 * margin).min(side * 3 / 4),
-        side,
-    )?;
     let mut ink = vec![false; side * side];
-    let (left, top) = ((side - w) / 2, (area_h - h) / 2);
-    for y in 0..h {
-        for x in 0..w {
-            ink[(top + y) * side + left + x] = text[y * w + x];
+
+    // On compact notification areas put the icon over the number. At larger
+    // sizes share one line. The units are shortened before shrinking digits.
+    let stacked = side < 28;
+    let face_w = if stacked { side - 2 * margin } else { side / 3 };
+    let face_h = if stacked {
+        (side * 3 / 8).max(5)
+    } else {
+        (area_h - 2 * margin).min(side / 2)
+    };
+    let face = gdi_text(
+        glyph(kind),
+        face_w,
+        face_h,
+        side,
+        w!("Segoe Fluent Icons"),
+        true,
+    )
+    .or_else(|| {
+        gdi_text(
+            glyph(kind),
+            face_w,
+            face_h,
+            side,
+            w!("Segoe MDL2 Assets"),
+            true,
+        )
+    })
+    .or_else(|| {
+        gdi_text(
+            glyph(Kind::Other),
+            face_w,
+            face_h,
+            side,
+            w!("Segoe Fluent Icons"),
+            true,
+        )
+    })
+    .or_else(|| {
+        gdi_text(
+            glyph(Kind::Other),
+            face_w,
+            face_h,
+            side,
+            w!("Segoe MDL2 Assets"),
+            true,
+        )
+    });
+    let full_label = label(state, side);
+    let compact_label = label(state, 16);
+    let bottom_top = if face.is_some() && stacked { face_h } else { 0 };
+    let bound_left = if face.is_some() && !stacked {
+        face_w + margin + 2
+    } else {
+        margin
+    };
+    let max_w = side - bound_left - margin;
+    let max_h = (area_h - bottom_top).saturating_sub(margin).max(4);
+    let text_font = w!("Segoe UI");
+    let (text, w, h) = if matches!(
+        measured(state),
+        State::Voltage(_)
+            | State::ProXReading {
+                mode: Power::OnBattery,
+                ..
+            }
+    ) && stacked
+        && side <= 20
+    {
+        // Complete voltage remains available in the existing tooltip.
+        gdi_text("V", max_w, max_h, side, text_font, false)
+    } else {
+        gdi_text(&full_label, max_w, max_h, side, text_font, false)
+            .filter(|t| t.2 >= if stacked { 5 } else { side / 4 })
+            .or_else(|| gdi_text(&compact_label, max_w, max_h, side, text_font, false))
+    }?;
+    let (left, top) = (
+        bound_left + (max_w - w) / 2,
+        bottom_top + (area_h - bottom_top - h) / 2,
+    );
+    let mut stamp = |buf: &[bool], w: usize, left: usize, top: usize| {
+        for (y, row) in buf.chunks(w).enumerate() {
+            for (x, &pixel) in row.iter().enumerate() {
+                ink[(top + y) * side + left + x] |= pixel;
+            }
         }
+    };
+    if let Some((symbol, sw, sh)) = face {
+        let (x, y) = if stacked {
+            ((side - sw) / 2, (face_h - sh) / 2)
+        } else {
+            (margin + (face_w - sw) / 2, (area_h - sh) / 2)
+        };
+        stamp(&symbol, sw, x, y);
     }
-    let (cx, cy, line) = (side / 2, side - 3, (side / 8).max(2));
+    stamp(&text, w, left, top);
+    let (cx, cy, line) = (bound_left + max_w / 2, side - 2, (side / 10).max(2));
     let mut put = |x: usize, y: usize| ink[y * side + x] = true;
     match status {
         Mark::None => {}
@@ -305,9 +417,9 @@ mod tests {
     fn native_type_has_all_distinct_levels_at_each_size() {
         for s in [16, 20, 24, 32] {
             let vals: HashSet<_> = (0..=100)
-                .map(|p| raster(&State::Percent(p), s).unwrap())
+                .map(|p| raster(Kind::Mouse, &State::Percent(p), s).unwrap())
                 .collect();
-            assert_eq!(vals.len(), 101);
+            assert_eq!(vals.len(), 101, "all values at {s}px");
             assert!(vals.iter().all(|buf| buf.len() == s * s
                 && buf.contains(&0)
                 && buf.contains(&WHITE)
@@ -318,14 +430,43 @@ mod tests {
     fn states_and_real_units_are_distinct() {
         for s in [16, 20, 24, 32] {
             let v = cases();
-            let different: HashSet<_> = v.iter().map(|one| raster(one, s).unwrap()).collect();
+            let different: HashSet<_> = v
+                .iter()
+                .map(|one| raster(Kind::Mouse, one, s).unwrap())
+                .collect();
             assert_eq!(different.len(), v.len());
             assert_eq!(label(&v[8], s), "3,8V");
-            assert!(raster(&v[7], s).unwrap().contains(&MUTED));
-            assert_ne!(raster(&v[8], s), raster(&State::Percent(38), s));
-            assert_ne!(raster(&v[6], s), raster(&State::Percent(67), s));
+            assert!(raster(Kind::Mouse, &v[7], s).unwrap().contains(&MUTED));
+            assert_ne!(
+                raster(Kind::Mouse, &v[8], s),
+                raster(Kind::Mouse, &State::Percent(38), s)
+            );
+            assert_ne!(
+                raster(Kind::Mouse, &v[6], s),
+                raster(Kind::Mouse, &State::Percent(67), s)
+            );
         }
     }
+    #[test]
+    fn native_device_shapes_are_distinct() {
+        for s in [16, 20, 24, 32] {
+            let vals: HashSet<_> = KINDS
+                .into_iter()
+                .map(|k| raster(k, &State::Percent(53), s).unwrap())
+                .collect();
+            assert_eq!(vals.len(), 7, "distinct Windows glyphs at {s}px");
+        }
+    }
+    const KINDS: [Kind; 7] = [
+        Kind::Mouse,
+        Kind::Headset,
+        Kind::Speaker,
+        Kind::Keyboard,
+        Kind::Gamepad,
+        Kind::Pen,
+        Kind::Other,
+    ];
+
     #[test]
     fn preview_fixture() {
         let Some(path) = std::env::var_os("BATTERY_ICON_PREVIEW_PPM") else {
@@ -338,7 +479,7 @@ mod tests {
                 let y = row * 88 + bg * 44;
                 pixels[y * w * 3..(y + 44) * w * 3].fill(if bg == 0 { 31 } else { 231 });
                 for (col, state) in cases().iter().enumerate() {
-                    let p = raster(state, s).unwrap();
+                    let p = raster(KINDS[col % KINDS.len()], state, s).unwrap();
                     for j in 0..s {
                         for i in 0..s {
                             let c = p[j * s + i];

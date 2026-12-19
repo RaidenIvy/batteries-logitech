@@ -1,6 +1,6 @@
 # Batteries Logitech pour Windows 11
 
-Suis ta souris et ton casque Logitech près de l’horloge et ajoute les accessoires Bluetooth ou USB de ton choix, y compris d’autres marques. Chacun a son propre indicateur monochrome. Le chiffre en Segoe UI donne le niveau ; survole-le pour retrouver le nom de l’appareil.
+Suis ta souris et ton casque Logitech près de l’horloge et ajoute les accessoires Bluetooth ou USB de ton choix, y compris d’autres marques. Chacun a son propre indicateur monochrome. Un symbole système Windows (Segoe Fluent Icons) identifie le type, le chiffre indique le niveau et le survol précise le nom du périphérique.
 
 ## Installer
 
