@@ -69,6 +69,11 @@ fn mark(state: &State) -> Mark {
             Mark::CachedApprox
         }
         State::Cached { .. } => Mark::Cached,
+        State::Offline => Mark::Cached,
+        State::ProXReading {
+            mode: Power::Charging,
+            ..
+        } => Mark::Charging,
         State::JblFlip3 {
             percent: 0..=100,
             charging: true,
@@ -143,10 +148,14 @@ fn gdi_text(
         SetTextColor(dc, 0x00ffffff);
         SetBkMode(dc, TRANSPARENT as i32);
         let mut out = None;
-        for height in (5..=max_h * 3 / 2 + 2).rev() {
+        for height in (4..=max_h * 3 / 2 + 2).rev() {
             let font = CreateFontW(
                 -(height as i32),
-                0,
+                if !symbol && height <= 8 && wide.len() > 2 {
+                    (max_w / wide.len()).max(2) as i32
+                } else {
+                    0
+                },
                 0,
                 0,
                 if symbol { FW_NORMAL } else { FW_SEMIBOLD } as i32,
@@ -214,6 +223,64 @@ fn gdi_text(
         out
     }
 }
+type Ink = (Vec<bool>, usize, usize);
+
+fn native_glyph(text: &str, w: usize, h: usize, side: usize) -> Option<Ink> {
+    gdi_text(text, w, h, side, w!("Segoe Fluent Icons"), true)
+        .or_else(|| gdi_text(text, w, h, side, w!("Segoe MDL2 Assets"), true))
+}
+
+fn gauge_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Mouse | Kind::Headset)
+}
+
+fn percent(s: &State) -> Option<u8> {
+    match measured(s) {
+        State::Percent(n)
+        | State::Estimated { percent: n, .. }
+        | State::JblFlip3 { percent: n, .. }
+            if *n <= 100 =>
+        {
+            Some(*n)
+        }
+        _ => None,
+    }
+}
+
+/// Native horizontal battery family. Leave true zero empty and use the
+/// unknown icon rather than converting missing data into a zero reading.
+fn battery_glyph(s: &State) -> char {
+    let charging = matches!(measured(s), State::JblFlip3 { charging: true, .. });
+    let code = match percent(s) {
+        Some(n) => {
+            let step = if n == 100 {
+                10
+            } else {
+                u32::from(n).div_ceil(10).min(9)
+            };
+            match (charging, step) {
+                (false, 10) => 0xe83f,
+                (true, 10) => 0xea93,
+                (true, 9) => 0xe83e,
+                (false, i) => 0xe850 + i,
+                (true, i) => 0xe85a + i,
+            }
+        }
+        None if matches!(
+            measured(s),
+            State::ProXReading {
+                mode: Power::Full,
+                ..
+            }
+        ) =>
+        {
+            0xe83f
+        }
+        None => 0xe996,
+    };
+    char::from_u32(code).expect("known Segoe battery glyph")
+}
+
 pub(super) fn raster(kind: Kind, state: &State, side: usize) -> Option<Vec<u32>> {
     let side = side.clamp(16, 128);
     let status = mark(state);
@@ -223,88 +290,94 @@ pub(super) fn raster(kind: Kind, state: &State, side: usize) -> Option<Vec<u32>>
         } else {
             (side / 6).max(3)
         };
-    let margin = (side / 16).max(1);
+    let margin = (side / 24).max(1);
     let mut ink = vec![false; side * side];
 
-    // On compact notification areas put the icon over the number. At larger
-    // sizes share one line. The units are shortened before shrinking digits.
-    let stacked = side < 28;
-    let face_w = if stacked { side - 2 * margin } else { side / 3 };
-    let face_h = if stacked {
-        (side * 3 / 8).max(5)
+    // A single row at every DPI: category glyph, small optical gap, then
+    // either a Windows battery gauge or the numeric reading.
+    let gauge = gauge_kind(kind);
+    let face_w = if side <= 16 {
+        4
     } else {
-        (area_h - 2 * margin).min(side / 2)
+        (side * 5 / 16).max(4)
     };
-    let face = gdi_text(
-        glyph(kind),
-        face_w,
-        face_h,
-        side,
-        w!("Segoe Fluent Icons"),
-        true,
-    )
-    .or_else(|| {
-        gdi_text(
-            glyph(kind),
-            face_w,
-            face_h,
-            side,
-            w!("Segoe MDL2 Assets"),
-            true,
-        )
-    })
-    .or_else(|| {
-        gdi_text(
-            glyph(Kind::Other),
-            face_w,
-            face_h,
-            side,
-            w!("Segoe Fluent Icons"),
-            true,
-        )
-    })
-    .or_else(|| {
-        gdi_text(
-            glyph(Kind::Other),
-            face_w,
-            face_h,
-            side,
-            w!("Segoe MDL2 Assets"),
-            true,
-        )
-    });
-    let full_label = label(state, side);
+    let face_h = (area_h - 2 * margin).min(side * 5 / 8);
+    let face = native_glyph(glyph(kind), face_w, face_h, side)
+        .or_else(|| native_glyph(glyph(Kind::Other), face_w, face_h, side));
+    let full_label = if matches!(kind, Kind::Speaker) {
+        percent(state).map_or_else(|| label(state, side), |n| format!("{n}%"))
+    } else {
+        label(state, side)
+    };
     let compact_label = label(state, 16);
-    let bottom_top = if face.is_some() && stacked { face_h } else { 0 };
-    let bound_left = if face.is_some() && !stacked {
-        face_w + margin + 2
+    let bound_left = if face.is_some() {
+        margin + face_w + (side / 20).max(1)
     } else {
         margin
     };
     let max_w = side - bound_left - margin;
-    let max_h = (area_h - bottom_top).saturating_sub(margin).max(4);
-    let text_font = w!("Segoe UI");
-    let (text, w, h) = if matches!(
-        measured(state),
-        State::Voltage(_)
-            | State::ProXReading {
-                mode: Power::OnBattery,
-                ..
-            }
-    ) && stacked
-        && side <= 20
-    {
-        // Complete voltage remains available in the existing tooltip.
-        gdi_text("V", max_w, max_h, side, text_font, false)
+    let max_h = (area_h - 2 * margin).max(4).min(side * 3 / 4);
+    let value = if gauge {
+        let mut code = [0; 4];
+        native_glyph(
+            battery_glyph(state).encode_utf8(&mut code),
+            max_w,
+            max_h,
+            side,
+        )
+        .or_else(|| {
+            gdi_text(
+                if matches!(state, State::Offline) {
+                    "-"
+                } else {
+                    "?"
+                },
+                max_w,
+                max_h,
+                side,
+                w!("Segoe UI"),
+                false,
+            )
+        })
     } else {
-        gdi_text(&full_label, max_w, max_h, side, text_font, false)
-            .filter(|t| t.2 >= if stacked { 5 } else { side / 4 })
-            .or_else(|| gdi_text(&compact_label, max_w, max_h, side, text_font, false))
+        let font = w!("Segoe UI");
+        let keep_percent = side >= 24 && matches!(kind, Kind::Speaker) && percent(state).is_some();
+        gdi_text(&full_label, max_w, max_h, side, font, false)
+            .filter(|t| t.2 >= if side <= 20 { 5 } else { side / 4 })
+            .or_else(|| {
+                (!keep_percent)
+                    .then(|| gdi_text(&compact_label, max_w, max_h, side, font, false))
+                    .flatten()
+            })
+            .or_else(|| {
+                // In the smallest trays, squeeze a three-digit value
+                // horizontally without substituting a made-up percentage.
+                let (raw, rw, rh) = gdi_text(
+                    if keep_percent {
+                        &full_label
+                    } else {
+                        &compact_label
+                    },
+                    64,
+                    32,
+                    64,
+                    font,
+                    false,
+                )?;
+                let new_h = max_h.min(8.max(side / 3));
+                let mut out = Vec::with_capacity(max_w * new_h);
+                for y in 0..new_h {
+                    for x in 0..max_w {
+                        let j = ((2 * x + 1) * rw / (2 * max_w)).min(rw - 1);
+                        let k = ((2 * y + 1) * rh / (2 * new_h)).min(rh - 1);
+                        out.push(raw[k * rw + j]);
+                    }
+                }
+                Some((out, max_w, new_h))
+            })
     }?;
-    let (left, top) = (
-        bound_left + (max_w - w) / 2,
-        bottom_top + (area_h - bottom_top - h) / 2,
-    );
+    let (text, w, h) = value;
+    let (left, top) = (bound_left + (max_w - w) / 2, (area_h - h) / 2);
     let mut stamp = |buf: &[bool], w: usize, left: usize, top: usize| {
         for (y, row) in buf.chunks(w).enumerate() {
             for (x, &pixel) in row.iter().enumerate() {
@@ -313,12 +386,7 @@ pub(super) fn raster(kind: Kind, state: &State, side: usize) -> Option<Vec<u32>>
         }
     };
     if let Some((symbol, sw, sh)) = face {
-        let (x, y) = if stacked {
-            ((side - sw) / 2, (face_h - sh) / 2)
-        } else {
-            (margin + (face_w - sw) / 2, (area_h - sh) / 2)
-        };
-        stamp(&symbol, sw, x, y);
+        stamp(&symbol, sw, margin + (face_w - sw) / 2, (area_h - sh) / 2);
     }
     stamp(&text, w, left, top);
     let (cx, cy, line) = (bound_left + max_w / 2, side - 2, (side / 10).max(2));
@@ -417,7 +485,10 @@ mod tests {
     fn native_type_has_all_distinct_levels_at_each_size() {
         for s in [16, 20, 24, 32] {
             let vals: HashSet<_> = (0..=100)
-                .map(|p| raster(Kind::Mouse, &State::Percent(p), s).unwrap())
+                .map(|p| {
+                    raster(Kind::Speaker, &State::Percent(p), s)
+                        .unwrap_or_else(|| panic!("percent {p} at {s}px"))
+                })
                 .collect();
             assert_eq!(vals.len(), 101, "all values at {s}px");
             assert!(vals.iter().all(|buf| buf.len() == s * s
@@ -432,18 +503,21 @@ mod tests {
             let v = cases();
             let different: HashSet<_> = v
                 .iter()
-                .map(|one| raster(Kind::Mouse, one, s).unwrap())
+                .map(|one| {
+                    raster(Kind::Speaker, one, s)
+                        .unwrap_or_else(|| panic!("state {one:?} at {s}px"))
+                })
                 .collect();
             assert_eq!(different.len(), v.len());
             assert_eq!(label(&v[8], s), "3,8V");
-            assert!(raster(Kind::Mouse, &v[7], s).unwrap().contains(&MUTED));
+            assert!(raster(Kind::Speaker, &v[7], s).unwrap().contains(&MUTED));
             assert_ne!(
-                raster(Kind::Mouse, &v[8], s),
-                raster(Kind::Mouse, &State::Percent(38), s)
+                raster(Kind::Speaker, &v[8], s),
+                raster(Kind::Speaker, &State::Percent(38), s)
             );
             assert_ne!(
-                raster(Kind::Mouse, &v[6], s),
-                raster(Kind::Mouse, &State::Percent(67), s)
+                raster(Kind::Speaker, &v[6], s),
+                raster(Kind::Speaker, &State::Percent(67), s)
             );
         }
     }
@@ -457,6 +531,36 @@ mod tests {
             assert_eq!(vals.len(), 7, "distinct Windows glyphs at {s}px");
         }
     }
+    #[test]
+    fn horizontal_device_level_pairs_and_unknown_gauges() {
+        for s in [16, 20, 24, 32] {
+            for k in [Kind::Mouse, Kind::Headset, Kind::Speaker] {
+                let v = raster(k, &State::Percent(53), s).unwrap();
+                // Both pieces must appear in at least one common row.
+                let split = (s / 24).max(1) + if s <= 16 { 4 } else { (s * 5 / 16).max(4) };
+                assert!(
+                    v.chunks(s)
+                        .any(|row| row[..split].contains(&WHITE) && row[split..].contains(&WHITE)),
+                    "{k:?} at {s}px"
+                );
+            }
+            for k in [Kind::Mouse, Kind::Headset] {
+                let zero = raster(k, &State::Percent(0), s).unwrap();
+                let full = raster(k, &State::Percent(100), s).unwrap();
+                let unknown = raster(k, &State::Unavailable, s).unwrap();
+                let disconnected = raster(k, &State::Offline, s).unwrap();
+                assert_ne!(zero, full);
+                assert_ne!(zero, unknown);
+                assert_ne!(unknown, disconnected);
+            }
+        }
+        assert_eq!(battery_glyph(&State::Percent(0)), '\u{e850}');
+        assert_eq!(battery_glyph(&State::Percent(1)), '\u{e851}');
+        assert_eq!(battery_glyph(&State::Percent(100)), '\u{e83f}');
+        assert_eq!(battery_glyph(&State::Voltage(3805)), '\u{e996}');
+        assert_eq!(battery_glyph(&State::Offline), '\u{e996}');
+    }
+
     const KINDS: [Kind; 7] = [
         Kind::Mouse,
         Kind::Headset,
@@ -479,7 +583,23 @@ mod tests {
                 let y = row * 88 + bg * 44;
                 pixels[y * w * 3..(y + 44) * w * 3].fill(if bg == 0 { 31 } else { 231 });
                 for (col, state) in cases().iter().enumerate() {
-                    let p = raster(KINDS[col % KINDS.len()], state, s).unwrap();
+                    let p = raster(
+                        [
+                            Kind::Mouse,
+                            Kind::Headset,
+                            Kind::Speaker,
+                            Kind::Mouse,
+                            Kind::Headset,
+                            Kind::Speaker,
+                            Kind::Headset,
+                            Kind::Mouse,
+                            Kind::Headset,
+                            Kind::Headset,
+                        ][col],
+                        state,
+                        s,
+                    )
+                    .unwrap();
                     for j in 0..s {
                         for i in 0..s {
                             let c = p[j * s + i];
